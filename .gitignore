@@ -1,0 +1,8 @@
+
+.wrangler/
+crypto/target/
+crypto/pkg/
+node_modules/
+*.krynt
+.env
+.dev.vars
