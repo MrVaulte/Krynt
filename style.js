@@ -835,4 +835,44 @@ input:focus-visible {
   font-size: 11px;
 }
 
+
+
+/* KRYNT PIN STYLE */
+
+.pin-field {
+  min-height: 60px;
+  border-radius: 20px;
+  text-align: center;
+  font-size: 24px;
+  letter-spacing: 9px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  background: #ffffff09;
+}
+
+.pin-field::placeholder {
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+
+.pin-field:focus {
+  outline: none;
+  background: #ffffff13;
+  box-shadow: inset 0 0 0 1px #ffffff18;
+}
+
+.gram-icon {
+  background: transparent;
+  box-shadow: none;
+}
+
+.gram-icon img {
+  display: block;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  filter: grayscale(1);
+}
+
 `;
+

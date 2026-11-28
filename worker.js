@@ -136,6 +136,16 @@ const HTML = `<!DOCTYPE html>
 
     <div class="launch-actions">
 
+      <p class="status" id="localAddress"></p>
+
+      <button class="glass" id="unlockWallet" hidden>
+        Unlock Wallet
+      </button>
+
+      <button class="ghost" id="forgetWallet" hidden>
+        Forget Wallet
+      </button>
+
       <button class="glass" id="createWallet">
         Create Wallet
       </button>
@@ -193,7 +203,7 @@ const HTML = `<!DOCTYPE html>
 
       <div class="asset">
 
-        <div class="token-icon">◇</div>
+        <div class="token-icon gram-icon"><img alt="GRAM" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgcng9IjUwIiBmaWxsPSIjMzBBMUY1Ii8+PHJlY3QgeD0iLjUiIHk9Ii41IiB3aWR0aD0iOTkiIGhlaWdodD0iOTkiIHJ4PSI0OS41IiBzdHJva2U9IiMwMDAiIHN0cm9rZS1vcGFjaXR5PSIuMDYiLz48cGF0aCBkPSJNNjAuNDEgMjYuNzVIMzkuNTljLTIuNzcyIDAtNC4xNTkgMC01LjQxMy4zODhhOC42OTEgOC42OTEgMCAwIDAtMy4wMjggMS42NTNjLTEuMDA1Ljg0Ni0xLjc1NCAyLjAxMi0zLjI1NCA0LjM0NEwyMS4yNzcgNDMuNDNjLS45OSAxLjU0LTEuNDg2IDIuMzExLTEuNjIgMy4xMjItLjExOS43MTUtLjA0IDEuNDUuMjI4IDIuMTIzLjMwNC43NjQuOTUxIDEuNDExIDIuMjQ3IDIuNzA3bDI0LjU5IDI0LjU5YzEuMTQ4IDEuMTQ4IDEuNzIxIDEuNzIyIDIuMzgzIDEuOTM2LjU4Mi4xOSAxLjIwOC4xOSAxLjc5IDAgLjY2MS0uMjE0IDEuMjM1LS43ODggMi4zODItMS45MzVsMjQuNTkxLTI0LjU5MWMxLjI5Ni0xLjI5NiAxLjk0My0xLjk0MyAyLjI0Ny0yLjcwN2EzLjk4MiAzLjk4MiAwIDAgMCAuMjI4LTIuMTIzYy0uMTM0LS44MS0uNjMtMS41ODEtMS42Mi0zLjEyMmwtNi42MTgtMTAuMjk1Yy0xLjUtMi4zMzItMi4yNS0zLjQ5OC0zLjI1NC00LjM0NGE4LjY5MiA4LjY5MiAwIDAgMC0zLjAyOC0xLjY1M2MtMS4yNTUtLjM4OC0yLjY0LS4zODgtNS40MTQtLjM4OHoiIGZpbGw9IiNmZmYiLz48cGF0aCBkPSJNNTYuNDY5IDM0Ljg3MWMuMzM4LS45MTQgMS42MzEtLjkxNCAxLjk3IDBsMi4zMzcgNi4zMTdjLjE0LjM4LjQ0LjY3OS44MTkuODJsNi4zMTcgMi4zMzdjLjkxNC4zMzguOTE0IDEuNjMgMCAxLjk3bC02LjMxNyAyLjMzN2MtLjM4LjE0LS42NzkuNDQtLjgyLjgxOGwtMi4zMzcgNi4zMTdjLS4zMzguOTE1LTEuNjMxLjkxNS0xLjk3IDBsLTIuMzM3LTYuMzE3Yy0uMTQtLjM3OS0uNDQtLjY3OC0uODE5LS44MThsLTYuMzE2LTIuMzM4Yy0uOTE1LS4zMzgtLjkxNS0xLjYzMSAwLTEuOTdsNi4zMTYtMi4zMzdjLjM4LS4xNC42NzktLjQ0LjgyLS44MTlsMi4zMzctNi4zMTd6IiBmaWxsPSIjMzBBMUY1Ii8+PC9zdmc+"></div>
 
         <div class="asset-name">
           <strong>Gram</strong>
@@ -226,7 +236,7 @@ const HTML = `<!DOCTYPE html>
     </section>
 
     <p class="status notice">
-      R02.1 / Transfers unavailable
+      R02.3 / Transfers unavailable
     </p>
 
     <nav class="liquid-nav">
@@ -262,6 +272,58 @@ const HTML = `<!DOCTYPE html>
     aria-label="Close">
     <span class="handle"></span>
   </button>
+
+  <div class="panel" id="localSetup" hidden>
+
+    <header class="section-title">
+      <h2>Create PIN</h2>
+      <p>Keep your wallet on this device</p>
+    </header>
+
+    <input class="field pin-field"
+      id="newPin" type="password"
+      inputmode="numeric" maxlength="8"
+      autocomplete="new-password"
+      placeholder="8-digit PIN">
+
+    <input class="field pin-field"
+      id="confirmPin" type="password"
+      inputmode="numeric" maxlength="8"
+      autocomplete="new-password"
+      placeholder="Confirm PIN">
+
+    <button class="glass" id="savePin">
+      Save Wallet
+    </button>
+
+    <p class="status" id="pinSetupStatus"></p>
+
+    <button class="ghost" id="skipPin">
+      Not Now
+    </button>
+
+  </div>
+
+  <div class="panel" id="localUnlock" hidden>
+
+    <header class="section-title">
+      <h2>Unlock Wallet</h2>
+      <p id="lockedAddress"></p>
+    </header>
+
+    <input class="field pin-field"
+      id="unlockPin" type="password"
+      inputmode="numeric" maxlength="8"
+      autocomplete="off"
+      placeholder="Enter PIN">
+
+    <button class="glass" id="submitPin">
+      Unlock
+    </button>
+
+    <p class="status" id="pinUnlockStatus"></p>
+
+  </div>
 
   <div class="panel" id="selection" hidden>
 
@@ -557,10 +619,14 @@ const HTML = `<!DOCTYPE html>
 
     <header class="section-title">
       <h2>Settings</h2>
-      <p>KRYNT / R02.1</p>
+      <p>KRYNT / R02.3</p>
     </header>
 
     <div class="settings-list">
+
+      <button id="saveLocalWallet">
+        Save on Device <span>›</span>
+      </button>
 
       <button id="settingsBackup">
         Recovery <span>›</span>

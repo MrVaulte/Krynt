@@ -238,6 +238,9 @@ function clearWords() {
 
 function clearInputs() {
 
+  ["newPin", "confirmPin", "unlockPin"]
+    .forEach(id => { $(id).value = ""; });
+
   wordInputs.forEach(input => {
     input.value = "";
   });
@@ -267,6 +270,8 @@ function clearDownload() {
 
 function resetSession() {
 
+  localPending = null;
+
   worker?.terminate();
 
   worker = null;
@@ -287,6 +292,10 @@ function resetSession() {
 /* Button states */
 
 function syncControls() {
+
+  $("savePin").disabled = Boolean(job);
+  $("submitPin").disabled = Boolean(job);
+  $("skipPin").disabled = Boolean(job);
 
   const busy = Boolean(job);
 
@@ -1300,6 +1309,11 @@ function makeWorker() {
 
       case "complete": {
 
+        if (job === "local-unlock") {
+          finishLocalUnlock(data);
+          break;
+        }
+
         const operation = job;
 
         if (
@@ -1346,6 +1360,7 @@ function makeWorker() {
           clearInputs();
           showDashboard();
           hideSheet();
+          offerLocalSave();
 
         } else {
 
@@ -1368,6 +1383,11 @@ function makeWorker() {
         break;
 
       case "backup":
+
+        if (job === "local-save") {
+          finishLocalSave(data);
+          break;
+        }
 
         if (
           job !== "backup" ||
@@ -1410,6 +1430,8 @@ function makeWorker() {
 
         hideSheet();
 
+        offerLocalSave();
+
         syncControls();
         break;
 
@@ -1436,6 +1458,32 @@ function makeWorker() {
 /* Errors */
 
 function fail(operation, message) {
+
+  if (
+    operation === "local-save" ||
+    operation === "local-unlock"
+  ) {
+
+    localPending = null;
+    job = "";
+
+    if (operation === "local-unlock") {
+
+      worker?.terminate();
+      worker = null;
+
+      $("pinUnlockStatus").textContent =
+        "Incorrect PIN or damaged local wallet.";
+
+    } else {
+
+      $("pinSetupStatus").textContent =
+        "Could not save wallet on this device.";
+    }
+
+    syncControls();
+    return;
+  }
 
   job = "";
 
@@ -1479,6 +1527,8 @@ function fail(operation, message) {
 /* Dashboard */
 
 function showLaunch() {
+
+  renderLocalLaunch();
 
   $("wallet").hidden = true;
 
@@ -1566,7 +1616,7 @@ $("settingsBackup").onclick = () => {
 $("lockWallet").onclick = () => {
 
   if (!confirm(
-    "Lock wallet? Recovery will be required."
+    "Lock wallet? Use PIN or recovery to reopen."
   )) return;
 
   resetSession();
@@ -1584,6 +1634,511 @@ window.addEventListener("pagehide", () => {
   showLaunch();
   hideSheet();
 });
+
+
+
+/* KRYNT_LOCAL_VAULT_R1 */
+
+const DB_NAME = "krynt-local-vault";
+const STORE_NAME = "wallets";
+const RECORD_KEY = "mainnet-v5r1";
+
+let localRecord = null;
+let localPending = null;
+let localStorageReady = false;
+let localStorageError = false;
+
+/* IndexedDB */
+
+function openVaultDB() {
+
+  return new Promise((resolve, reject) => {
+
+    const request = indexedDB.open(DB_NAME, 1);
+
+    request.onupgradeneeded = () => {
+
+      const db = request.result;
+
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+    };
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(
+      new Error("Database blocked")
+    );
+  });
+}
+
+async function vaultDB(mode, action) {
+
+  const db = await openVaultDB();
+
+  try {
+
+    return await new Promise((resolve, reject) => {
+
+      const tx = db.transaction(STORE_NAME, mode);
+      const request = action(tx.objectStore(STORE_NAME));
+
+      tx.oncomplete = () => resolve(request.result);
+
+      tx.onabort = () => reject(
+        tx.error || new Error("Transaction aborted")
+      );
+
+      tx.onerror = () => reject(
+        tx.error || new Error("Database error")
+      );
+    });
+
+  } finally {
+    db.close();
+  }
+}
+
+async function refreshLocalWallet() {
+
+  localStorageReady = false;
+
+  renderLocalLaunch();
+
+  try {
+
+    localRecord = await vaultDB(
+      "readonly",
+      store => store.get(RECORD_KEY)
+    ) || null;
+
+    localStorageError = false;
+
+  } catch {
+
+    localStorageError = true;
+
+  } finally {
+
+    localStorageReady = true;
+
+    renderLocalLaunch();
+  }
+}
+
+/* PIN and device key */
+
+function validPin(pin) {
+
+  return /^[0-9]{8}$/.test(pin);
+}
+
+async function newDeviceKey() {
+
+  return await crypto.subtle.generateKey(
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign"]
+  );
+}
+
+async function vaultPassword(pin, key) {
+
+  if (!validPin(pin)) {
+    throw new Error("Invalid PIN");
+  }
+
+  const result = new Uint8Array(
+    await crypto.subtle.sign(
+      "HMAC",
+      key,
+      new TextEncoder().encode(
+        "KRYNT-LOCAL-PIN-R1:" + pin
+      )
+    )
+  );
+
+  const password = Array.from(
+    result,
+    b => b.toString(16).padStart(2, "0")
+  ).join("");
+
+  result.fill(0);
+
+  return password;
+}
+
+/* Launch screen */
+
+function renderLocalLaunch() {
+
+  const saved = Boolean(localRecord);
+
+  $("createWallet").hidden =
+    saved || !localStorageReady;
+
+  $("importWallet").hidden =
+    saved || !localStorageReady;
+
+  $("unlockWallet").hidden = !saved;
+  $("forgetWallet").hidden = !saved;
+
+  $("unlockWallet").disabled =
+    !localStorageReady || localStorageError;
+
+  $("forgetWallet").disabled =
+    !localStorageReady || localStorageError;
+
+  $("localAddress").textContent =
+
+    localStorageError
+      ? "Local storage unavailable. Reopen the app."
+
+      : !localStorageReady
+        ? "Checking local wallet..."
+
+        : saved && validAddress(localRecord.address)
+          ? localRecord.address.slice(0, 4) +
+            "..." +
+            localRecord.address.slice(-4)
+
+          : saved
+            ? "Saved wallet"
+            : "";
+
+  $("saveLocalWallet").hidden = saved;
+}
+
+/* Setup */
+
+function offerLocalSave() {
+
+  if (
+    !current ||
+    !verified ||
+    localRecord ||
+    !localStorageReady ||
+    localStorageError ||
+    job
+  ) return;
+
+  $("newPin").value = "";
+  $("confirmPin").value = "";
+
+  $("pinSetupStatus").textContent =
+    "Use an unpredictable 8-digit PIN.";
+
+  openSheet("localSetup");
+}
+
+$("saveLocalWallet").onclick = offerLocalSave;
+
+$("skipPin").onclick = () => {
+  if (!job) closeSheet();
+};
+
+$("savePin").onclick = async () => {
+
+  if (
+    job ||
+    !worker ||
+    !current ||
+    !verified ||
+    localRecord
+  ) return;
+
+  const pin = $("newPin").value;
+
+  if (!validPin(pin)) {
+
+    $("pinSetupStatus").textContent =
+      "Enter exactly 8 digits.";
+
+    return;
+  }
+
+  if (pin !== $("confirmPin").value) {
+
+    $("pinSetupStatus").textContent =
+      "PINs do not match.";
+
+    return;
+  }
+
+  if (
+    /^(\d)\1+$/.test(pin) ||
+    "01234567890123456789".includes(pin) ||
+    "98765432109876543210".includes(pin)
+  ) {
+
+    $("pinSetupStatus").textContent =
+      "Choose a less predictable PIN.";
+
+    return;
+  }
+
+  job = "local-save";
+
+  syncControls();
+
+  $("pinSetupStatus").textContent =
+    "Encrypting wallet...";
+
+  const session = worker;
+
+  try {
+
+    const key = await newDeviceKey();
+    const password = await vaultPassword(pin, key);
+
+    if (worker !== session || job !== "local-save") {
+      return;
+    }
+
+    localPending = {
+      key,
+      address: current.address,
+      walletId: current.walletId
+    };
+
+    worker.postMessage({
+      type: "backup",
+      password
+    });
+
+    $("newPin").value = "";
+    $("confirmPin").value = "";
+
+  } catch {
+
+    fail("local-save");
+  }
+};
+
+/* Save only encrypted container and device key */
+
+async function finishLocalSave(data) {
+
+  const pending = localPending;
+
+  if (
+    !pending ||
+    !current ||
+    pending.address !== current.address ||
+    data.address !== pending.address ||
+    typeof data.contents !== "string" ||
+    data.contents.length > 24000
+  ) {
+
+    fail("local-save");
+    return;
+  }
+
+  const record = {
+    version: 1,
+    address: pending.address,
+    walletId: pending.walletId,
+    key: pending.key,
+    contents: data.contents
+  };
+
+  try {
+
+    // add, not put: never overwrite an existing wallet.
+
+    await vaultDB(
+      "readwrite",
+      store => store.add(record, RECORD_KEY)
+    );
+
+    const saved = await vaultDB(
+      "readonly",
+      store => store.get(RECORD_KEY)
+    );
+
+    if (
+      !saved ||
+      saved.address !== record.address ||
+      saved.walletId !== record.walletId ||
+      saved.contents !== record.contents ||
+      !saved.key
+    ) {
+
+      throw new Error("Storage verification failed");
+    }
+
+    localRecord = saved;
+    localPending = null;
+
+    renderLocalLaunch();
+
+    if (job !== "local-save" || !current) return;
+
+    job = "";
+
+    syncControls();
+
+    hideSheet();
+
+    showDashboard();
+
+  } catch {
+
+    await refreshLocalWallet();
+
+    if (job === "local-save") {
+      fail("local-save");
+    }
+  }
+}
+
+/* Unlock */
+
+$("unlockWallet").onclick = () => {
+
+  if (!localRecord || job || localStorageError) return;
+
+  $("unlockPin").value = "";
+
+  $("lockedAddress").textContent =
+    $("localAddress").textContent;
+
+  $("pinUnlockStatus").textContent = "";
+
+  openSheet("localUnlock");
+
+  $("unlockPin").focus();
+};
+
+$("submitPin").onclick = async () => {
+
+  if (job || !localRecord) return;
+
+  const pin = $("unlockPin").value;
+
+  if (!validPin(pin)) {
+
+    $("pinUnlockStatus").textContent =
+      "Enter your 8-digit PIN.";
+
+    return;
+  }
+
+  job = "local-unlock";
+
+  syncControls();
+
+  $("pinUnlockStatus").textContent =
+    "Unlocking...";
+
+  $("unlockPin").value = "";
+
+  const record = localRecord;
+
+  try {
+
+    const password = await vaultPassword(
+      pin,
+      record.key
+    );
+
+    if (job !== "local-unlock") return;
+
+    makeWorker();
+
+    worker.postMessage({
+      type: "restore",
+      mode: "file",
+      contents: record.contents,
+      password
+    });
+
+  } catch {
+
+    fail("local-unlock");
+  }
+};
+
+$("unlockPin").addEventListener("keydown", event => {
+
+  if (event.key === "Enter") {
+    $("submitPin").click();
+  }
+});
+
+function finishLocalUnlock(data) {
+
+  if (
+    !localRecord ||
+    data.restored !== true ||
+    !validAddress(data.address) ||
+    data.address !== localRecord.address ||
+    data.wallet_id !== localRecord.walletId
+  ) {
+
+    fail("local-unlock");
+    return;
+  }
+
+  current = {
+    address: data.address,
+    walletId: data.wallet_id
+  };
+
+  verified = true;
+  job = "";
+
+  clearInputs();
+  syncControls();
+
+  showDashboard();
+
+  hideSheet();
+}
+
+/* Delete local copy only */
+
+$("forgetWallet").onclick = async () => {
+
+  if (!localRecord || job) return;
+
+  if (!confirm(
+    "Delete the saved wallet from this device? " +
+    "You must have your recovery words and Wallet ID " +
+    "or encrypted recovery file."
+  )) return;
+
+  try {
+
+    await vaultDB(
+      "readwrite",
+      store => store.delete(RECORD_KEY)
+    );
+
+    resetSession();
+
+    await refreshLocalWallet();
+
+    showLaunch();
+
+    hideSheet();
+
+  } catch {
+
+    $("localAddress").textContent =
+      "Could not delete local wallet.";
+  }
+};
+
+window.addEventListener("pageshow", () => {
+
+  if (!current && !job) {
+    refreshLocalWallet();
+  }
+});
+
+refreshLocalWallet();
 
 paintSwitch("result", "words");
 paintSwitch("recovery", "words");
