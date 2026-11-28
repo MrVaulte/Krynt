@@ -109,6 +109,8 @@ function openSheet(id) {
 
 function hideSheet() {
 
+  resetPinPads();
+
   overlay.classList.remove("open");
 
   overlay.inert = true;
@@ -238,6 +240,8 @@ function clearWords() {
 
 function clearInputs() {
 
+  resetPinPads();
+
   ["newPin", "confirmPin", "unlockPin"]
     .forEach(id => { $(id).value = ""; });
 
@@ -292,6 +296,11 @@ function resetSession() {
 /* Button states */
 
 function syncControls() {
+
+  document.querySelectorAll(".pin-key")
+    .forEach(key => {
+      key.disabled = Boolean(job);
+    });
 
   $("savePin").disabled = Boolean(job);
   $("submitPin").disabled = Boolean(job);
@@ -1731,7 +1740,7 @@ async function refreshLocalWallet() {
 
 function validPin(pin) {
 
-  return /^[0-9]{8}$/.test(pin);
+  return /^(?:[0-9]{6}|[0-9]{8})$/.test(pin);
 }
 
 async function newDeviceKey() {
@@ -1814,6 +1823,8 @@ function renderLocalLaunch() {
 
 function offerLocalSave() {
 
+  setupPad.reset();
+
   if (
     !current ||
     !verified ||
@@ -1827,7 +1838,7 @@ function offerLocalSave() {
   $("confirmPin").value = "";
 
   $("pinSetupStatus").textContent =
-    "Use an unpredictable 8-digit PIN.";
+    "Choose your PIN.";
 
   openSheet("localSetup");
 }
@@ -1850,10 +1861,10 @@ $("savePin").onclick = async () => {
 
   const pin = $("newPin").value;
 
-  if (!validPin(pin)) {
+  if (!/^[0-9]{6}$/.test(pin)) {
 
     $("pinSetupStatus").textContent =
-      "Enter exactly 8 digits.";
+      "Enter exactly 6 digits.";
 
     return;
   }
@@ -1937,6 +1948,7 @@ async function finishLocalSave(data) {
 
   const record = {
     version: 1,
+    pinLength: 6,
     address: pending.address,
     walletId: pending.walletId,
     key: pending.key,
@@ -2008,7 +2020,7 @@ $("unlockWallet").onclick = () => {
 
   openSheet("localUnlock");
 
-  $("unlockPin").focus();
+  unlockPad.reset();
 };
 
 $("submitPin").onclick = async () => {
@@ -2017,10 +2029,13 @@ $("submitPin").onclick = async () => {
 
   const pin = $("unlockPin").value;
 
-  if (!validPin(pin)) {
+  if (
+    !validPin(pin) ||
+    pin.length !== savedPinLength()
+  ) {
 
     $("pinUnlockStatus").textContent =
-      "Enter your 8-digit PIN.";
+      "Enter your PIN.";
 
     return;
   }
@@ -2139,6 +2154,293 @@ window.addEventListener("pageshow", () => {
 });
 
 refreshLocalWallet();
+
+
+
+/* KRYNT_PINPAD_R2 */
+
+function savedPinLength() {
+
+  return localRecord?.pinLength === 6
+    ? 6
+    : 8;
+}
+
+$("unlockWallet").textContent = "Open Wallet";
+
+function createPinPad(panelId, mode) {
+
+  const panel = $(panelId);
+  const title = panel.querySelector("h2");
+
+  const subtitle =
+    panel.querySelector(".section-title p");
+
+  if (subtitle) {
+    subtitle.hidden = true;
+  }
+
+  const ids = mode === "setup"
+
+    ? ["newPin", "confirmPin", "savePin"]
+
+    : ["unlockPin", "submitPin"];
+
+  ids.forEach(id => {
+
+    $(id).hidden = true;
+
+    $(id).tabIndex = -1;
+  });
+
+  const root =
+    document.createElement("div");
+
+  root.className = "pin-pad";
+
+  const display =
+    document.createElement("div");
+
+  display.className = "pin-display";
+
+  display.setAttribute(
+    "aria-label",
+    "PIN entry"
+  );
+
+  const keyboard =
+    document.createElement("div");
+
+  keyboard.className = "pin-keyboard";
+
+  root.append(display, keyboard);
+
+  panel.querySelector(".section-title")
+    .after(root);
+
+  let digits = "";
+  let first = "";
+  let confirming = false;
+  let revealed = -1;
+  let timer = null;
+  let submitting = false;
+
+  function length() {
+
+    return mode === "setup"
+      ? 6
+      : savedPinLength();
+  }
+
+  function paint() {
+
+    display.replaceChildren();
+
+    for (let i = 0; i < length(); i++) {
+
+      const character =
+        document.createElement("span");
+
+      character.className = "pin-character";
+
+      character.textContent =
+        i === revealed && i < digits.length
+          ? digits[i]
+          : "*";
+
+      character.classList.toggle(
+        "filled",
+        i < digits.length
+      );
+
+      character.setAttribute(
+        "aria-hidden",
+        "true"
+      );
+
+      display.append(character);
+    }
+
+    display.setAttribute(
+      "aria-label",
+      digits.length + " of " +
+      length() + " digits entered"
+    );
+  }
+
+  function reset() {
+
+    clearTimeout(timer);
+
+    digits = "";
+    first = "";
+    confirming = false;
+    revealed = -1;
+    submitting = false;
+
+    title.textContent = mode === "setup"
+      ? "Create PIN"
+      : "Enter PIN";
+
+    paint();
+  }
+
+  function submit() {
+
+    const value = digits;
+
+    digits = "";
+    revealed = -1;
+
+    if (mode === "unlock") {
+
+      $("unlockPin").value = value;
+
+      reset();
+
+      $("submitPin").click();
+
+      $("unlockPin").value = "";
+
+      return;
+    }
+
+    if (!confirming) {
+
+      first = value;
+      confirming = true;
+      submitting = false;
+
+      title.textContent = "Confirm PIN";
+
+      $("pinSetupStatus").textContent = "";
+
+      paint();
+
+      return;
+    }
+
+    if (value !== first) {
+
+      reset();
+
+      $("pinSetupStatus").textContent =
+        "PINs do not match. Try again.";
+
+      return;
+    }
+
+    $("newPin").value = first;
+
+    $("confirmPin").value = value;
+
+    reset();
+
+    $("savePin").click();
+
+    $("newPin").value = "";
+    $("confirmPin").value = "";
+  }
+
+  function press(key) {
+
+    if (job || submitting) return;
+
+    if (key === "delete") {
+
+      clearTimeout(timer);
+
+      digits = digits.slice(0, -1);
+
+      revealed = -1;
+
+      paint();
+
+      return;
+    }
+
+    if (digits.length >= length()) {
+      return;
+    }
+
+    digits += key;
+
+    revealed = digits.length - 1;
+
+    paint();
+
+    clearTimeout(timer);
+
+    submitting = digits.length === length();
+
+    timer = setTimeout(() => {
+
+      revealed = -1;
+
+      paint();
+
+      if (submitting) {
+        submit();
+      }
+
+    }, 350);
+  }
+
+  const keys = [
+    "1", "2", "3",
+    "4", "5", "6",
+    "7", "8", "9",
+    "",  "0", "delete"
+  ];
+
+  keys.forEach(key => {
+
+    if (!key) {
+
+      keyboard.append(
+        document.createElement("div")
+      );
+
+      return;
+    }
+
+    const button =
+      document.createElement("button");
+
+    button.type = "button";
+
+    button.className = "pin-key";
+
+    button.textContent =
+      key === "delete" ? "⌫" : key;
+
+    button.setAttribute(
+      "aria-label",
+      key === "delete" ? "Delete" : key
+    );
+
+    button.onclick = () => press(key);
+
+    keyboard.append(button);
+  });
+
+  reset();
+
+  return { reset };
+}
+
+const setupPad =
+  createPinPad("localSetup", "setup");
+
+const unlockPad =
+  createPinPad("localUnlock", "unlock");
+
+function resetPinPads() {
+
+  setupPad.reset();
+
+  unlockPad.reset();
+}
 
 paintSwitch("result", "words");
 paintSwitch("recovery", "words");

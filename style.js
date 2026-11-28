@@ -874,5 +874,90 @@ input:focus-visible {
   filter: grayscale(1);
 }
 
+
+
+/* KRYNT PIN PAD R02.4 */
+
+.pin-pad {
+  width: 100%;
+  max-width: 330px;
+  margin: 0 auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pin-display {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+  min-height: 80px;
+  padding: 10px 0 20px;
+}
+
+.pin-character {
+  width: 24px;
+  text-align: center;
+  color: #777;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.pin-character.filled {
+  color: #f2f2f2;
+}
+
+.pin-keyboard {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px 14px;
+}
+
+.pin-key {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 62px;
+  padding: 0;
+  border: 0;
+  border-radius: 100px;
+  background: transparent;
+  color: #eee;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 29px;
+  font-weight: 400;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background .15s,
+    transform .15s;
+}
+
+.pin-key:active:not(:disabled) {
+  background: #ffffff12;
+  transform: scale(.92);
+}
+
+.pin-key:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px #ffffff30;
+}
+
+.pin-key:disabled {
+  opacity: .4;
+}
+
+#localUnlock,
+#localSetup {
+  gap: 5px;
+}
+
+#pinUnlockStatus:empty,
+#pinSetupStatus:empty {
+  display: none;
+}
+
 `;
 
