@@ -303,6 +303,13 @@ function syncControls() {
   $("verifyWords").disabled =
     busy || !wordsReady;
 
+  $("copyWords").disabled =
+    busy || !wordsReady;
+
+  $("copyRecovery").disabled =
+    busy || !wordsReady;
+
+
   $("verifyFile").disabled =
     busy || !downloadURL;
 
@@ -611,15 +618,323 @@ function renderProgress(data) {
     percent + "%";
 }
 
-/* Word entry */
+
+/* KRYNT R02.2 Clipboard */
+
+const STANDARD_ID = "2147483409";
+
+function clipboardStatus(message) {
+
+  const target = activePanel === "result"
+    ? $("resultStatus")
+    : $("recoveryStatus");
+
+  target.textContent = message;
+}
+
+/* Copy only after user interaction */
+
+async function copySecret(value) {
+
+  if (
+    !value ||
+    !wordsReady ||
+    job ||
+    activePanel !== "result" ||
+    resultMode !== "words"
+  ) return;
+
+  try {
+
+    await navigator.clipboard.writeText(value);
+
+    if (activePanel === "result") {
+      clipboardStatus("Copied to clipboard.");
+    }
+
+  } catch {
+
+    clipboardStatus(
+      "Clipboard unavailable in this browser."
+    );
+  }
+}
+
+/* Read displayed recovery words */
+
+function displayedPhrase() {
+
+  const words = Array.from(
+    { length: 24 },
+    (_, i) => $("word-" + i).textContent.trim()
+  );
+
+  if (!words.every(word => /^[a-z]+$/.test(word))) {
+    return "";
+  }
+
+  return words.join(" ");
+}
+
+/* Copy controls */
+
+const copyActions = document.createElement("div");
+
+copyActions.className = "copy-actions";
+
+const copyWords = document.createElement("button");
+
+copyWords.type = "button";
+copyWords.id = "copyWords";
+copyWords.className = "glass";
+copyWords.textContent = "Copy Words";
+
+const copyRecovery = document.createElement("button");
+
+copyRecovery.type = "button";
+copyRecovery.id = "copyRecovery";
+copyRecovery.className = "glass";
+copyRecovery.textContent = "Copy Recovery";
+
+copyActions.append(copyWords, copyRecovery);
+
+$("verifyWords").before(copyActions);
+
+const clipboardWarning = document.createElement("p");
+
+clipboardWarning.className = "status";
+
+clipboardWarning.textContent =
+  "Clipboard is not private. " +
+  "Never share your recovery words.";
+
+copyActions.after(clipboardWarning);
+
+copyWords.onclick = () => {
+
+  const phrase = displayedPhrase();
+
+  if (phrase) {
+    copySecret(phrase);
+  }
+};
+
+copyRecovery.onclick = () => {
+
+  if (!current) return;
+
+  const phrase = displayedPhrase();
+
+  if (!phrase) return;
+
+  copySecret(
+    phrase +
+    "\nKRYNT-WALLET-ID: " +
+    current.walletId
+  );
+};
+
+/* Tap an individual word to copy it */
+
+for (let i = 0; i < 24; i++) {
+
+  const word = $("word-" + i);
+  const cell = word.parentElement;
+
+  cell.classList.add("copyable-word");
+
+  cell.tabIndex = 0;
+  cell.setAttribute("role", "button");
+
+  cell.setAttribute(
+    "aria-label",
+    "Copy recovery word " + (i + 1)
+  );
+
+  function copyWord() {
+
+    const value = word.textContent.trim();
+
+    if (/^[a-z]+$/.test(value)) {
+      copySecret(value);
+    }
+  }
+
+  cell.addEventListener("click", copyWord);
+
+  cell.addEventListener("keydown", event => {
+
+    if (
+      event.key === "Enter" ||
+      event.key === " "
+    ) {
+
+      event.preventDefault();
+
+      copyWord();
+    }
+  });
+}
+
+/* Parse plain words or complete KRYNT recovery */
+
+function parseRecoveryText(value) {
+
+  let text = value.trim();
+
+  if (!text || text.length > 4096) {
+    return null;
+  }
+
+  let walletId = null;
+
+  const marker = text.match(
+    /\s+KRYNT-WALLET-ID:\s*(-?\d+)\s*$/i
+  );
+
+  if (marker) {
+
+    if (!validId(marker[1])) {
+      return null;
+    }
+
+    walletId = marker[1];
+
+    text = text.slice(
+      0,
+      marker.index
+    ).trim();
+  }
+
+  const words = text
+    .toLowerCase()
+    .split(/\s+/);
+
+  if (
+    words.length > 24 ||
+    !words.every(
+      word => /^[a-z]{1,32}$/.test(word)
+    )
+  ) {
+    return null;
+  }
+
+  if (walletId !== null && words.length !== 24) {
+    return null;
+  }
+
+  return {
+    words,
+    walletId
+  };
+}
+
+/* Distribute pasted words */
+
+function distributeWords(text, index) {
+
+  const parsed = parseRecoveryText(text);
+
+  if (!parsed) {
+
+    clipboardStatus(
+      "Invalid recovery text."
+    );
+
+    return false;
+  }
+
+  const { words, walletId } = parsed;
+
+  const start = words.length === 24
+    ? 0
+    : index;
+
+  if (start + words.length > 24) {
+
+    clipboardStatus(
+      "Not enough remaining word fields."
+    );
+
+    return false;
+  }
+
+  words.forEach((word, offset) => {
+
+    wordInputs[start + offset].value = word;
+  });
+
+  if (walletId !== null) {
+
+    $("importWalletId").value = walletId;
+
+  } else if (words.length === 24) {
+
+    // Do not accidentally reuse an old custom ID.
+
+    $("importWalletId").value = "";
+
+    if (
+      recoveryPurpose === "verify" &&
+      current &&
+      String(current.walletId) === STANDARD_ID
+    ) {
+
+      $("importWalletId").value = STANDARD_ID;
+    }
+  }
+
+  if (start + words.length < 24) {
+
+    wordInputs[start + words.length].focus();
+
+  } else if (!$("importWalletId").value) {
+
+    $("importWalletId").focus();
+
+  } else {
+
+    $("restore").focus();
+  }
+
+  clipboardStatus(
+    words.length === 24 &&
+    !$("importWalletId").value
+
+      ? "24 words entered. Select Standard ID " +
+        "or enter your saved custom Wallet ID."
+
+      : words.length + " word(s) entered."
+  );
+
+  words.fill("");
+
+  return true;
+}
+
+/* Individual word fields */
 
 wordInputs.forEach((input, index) => {
 
+  input.removeAttribute("maxlength");
+
   input.addEventListener("input", () => {
 
-    input.value = input.value
+    const value = input.value;
+
+    if (/\s/.test(value.trim())) {
+
+      if (!distributeWords(value, index)) {
+        input.value = "";
+      }
+
+      return;
+    }
+
+    input.value = value
       .toLowerCase()
-      .replace(/[^a-z]/g, "");
+      .replace(/[^a-z]/g, "")
+      .slice(0, 32);
   });
 
   input.addEventListener("keydown", event => {
@@ -628,49 +943,49 @@ wordInputs.forEach((input, index) => {
       event.key === "Enter" ||
       event.key === " "
     ) {
+
       event.preventDefault();
 
-      wordInputs[index + 1]?.focus();
+      if (index < 23) {
+
+        wordInputs[index + 1].focus();
+
+      } else {
+
+        $("importWalletId").focus();
+      }
+    }
+
+    if (
+      event.key === "Backspace" &&
+      !input.value &&
+      index > 0
+    ) {
+
+      wordInputs[index - 1].focus();
     }
   });
 
   input.addEventListener("paste", event => {
 
-    const text = event.clipboardData
-      ?.getData("text")
-      .trim()
-      .toLowerCase();
-
-    if (!text) return;
-
-    const parts = text.split(/\s+/);
-
-    if (
-      parts.length <= 1 ||
-      parts.length > 24 - index ||
-      !parts.every(word => /^[a-z]+$/.test(word))
-    ) {
-      return;
-    }
+    if (!event.clipboardData) return;
 
     event.preventDefault();
 
-    parts.forEach((word, offset) => {
+    const text =
+      event.clipboardData.getData("text");
 
-      wordInputs[index + offset].value =
-        word;
-    });
-
-    wordInputs[
-      Math.min(index + parts.length, 23)
-    ].focus();
+    distributeWords(text, index);
   });
 });
 
 $("standardId").onclick = () => {
 
-  $("importWalletId").value =
-    "2147483409";
+  $("importWalletId").value = STANDARD_ID;
+
+  clipboardStatus(
+    "Standard TON Wallet V5R1 ID selected."
+  );
 };
 
 /* Recovery display */

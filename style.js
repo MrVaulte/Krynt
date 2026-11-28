@@ -761,4 +761,78 @@ a:focus-visible {
   }
 }
 
+
+
+/* KRYNT R02.2 Focus and Clipboard */
+
+input:focus,
+input:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.field {
+  transition:
+    background .2s ease,
+    box-shadow .2s ease;
+}
+
+.field:focus {
+  background: #ffffff13;
+  box-shadow: inset 0 0 0 1px #ffffff18;
+}
+
+.word-cell {
+  border-radius: 12px;
+  transition: background .2s ease;
+}
+
+.word-cell:focus-within {
+  background: #ffffff18;
+}
+
+.word-cell input:focus,
+.word-cell input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.suffix-area input:focus,
+.suffix-area input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.suffix-area:focus-within .suffix-characters {
+  color: #fff;
+  text-shadow: 0 0 12px #ffffff30;
+}
+
+.copyable-word {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.copyable-word:active {
+  background: #ffffff20;
+}
+
+.copyable-word:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px #ffffff45;
+}
+
+.copy-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.copy-actions .glass {
+  min-height: 42px;
+  font-size: 11px;
+}
+
 `;
