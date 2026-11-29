@@ -1044,5 +1044,54 @@ input:focus-visible {
   display: none;
 }
 
-`;
 
+
+/* KRYNT R04.1 Compact Navigation */
+
+.liquid-nav {
+  width: calc(100% - 36px);
+  max-width: 236px;
+  grid-template-columns: repeat(2, 1fr);
+  border-radius: 100px;
+  padding: 4px;
+  gap: 2px;
+}
+
+.liquid-nav button {
+  min-height: 44px;
+  height: 44px;
+  flex-direction: row;
+  gap: 7px;
+  padding: 0 8px;
+  border-radius: 100px;
+}
+
+.liquid-nav button svg {
+  width: 17px;
+  height: 17px;
+}
+
+.liquid-nav button span {
+  font-size: 12px;
+}
+
+.balance-refresh {
+  display: block;
+  margin: 9px auto;
+  padding: 8px 14px;
+  background: transparent;
+  border: none;
+  border-radius: 20px;
+  color: #888;
+  font-family: "Courier New", monospace;
+  font-size: 10px;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.balance-refresh:active {
+  background: #ffffff09;
+}
+
+`;

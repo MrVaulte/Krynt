@@ -242,18 +242,12 @@ const HTML = `<!DOCTYPE html>
 
     </section>
 
-    <p class="status notice">
-      R02.3 / Transfers unavailable
-    </p>
+
 
     <nav class="liquid-nav">
 
       <button data-action="send">
         ${icon("send")}<span>Send</span>
-      </button>
-
-      <button data-action="add">
-        ${icon("add")}<span>Add</span>
       </button>
 
       <button data-action="receive">
@@ -685,7 +679,7 @@ const HTML = `<!DOCTYPE html>
 
     <header class="section-title">
       <h2>Settings</h2>
-      <p>KRYNT / R02.3</p>
+      <p>KRYNT / R04.1</p>
     </header>
 
     <div class="settings-list">

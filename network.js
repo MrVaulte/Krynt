@@ -64,6 +64,13 @@ function rawAddress(address) {
 function amount(value) {
 
   if (
+    Number.isSafeInteger(value) &&
+    value >= 0
+  ) {
+    value = String(value);
+  }
+
+  if (
     typeof value !== "string" ||
     !/^\d{1,40}$/.test(value)
   ) {
@@ -101,13 +108,13 @@ async function apiRequest(path, env, body) {
       ? JSON.stringify(body)
       : undefined,
 
-    redirect: "error",
+    redirect: "manual",
 
     signal: AbortSignal.timeout(15000)
   });
 
   if (!response.ok) {
-    throw new Error("TON API unavailable");
+    throw new Error("HTTP_" + response.status);
   }
 
   return await response.json();
@@ -119,11 +126,7 @@ async function gramBalance(address, env) {
 
   const data = await apiRequest(
 
-    "/api/v2/getAddressInformation",
-
-    env,
-
-    { address }
+    "/api/v2/getAddressInformation?address=" + encodeURIComponent(address), env
   );
 
   if (data.ok !== true || !data.result) {
@@ -256,12 +259,19 @@ export async function handleNetwork(
 
   let gram = null;
   let usdt = null;
+  const diagnostics = {};
 
   try {
 
     gram = await gramBalance(address, env);
 
-  } catch {}
+  } catch (error) {
+    const code = String(error?.message || "");
+    diagnostics.gram = /^HTTP_\d{3}$/.test(code)
+      ? code
+      : "API_ERROR";
+    console.warn("GRAM ERROR:", error?.name, error?.message);
+  }
 
   // Respect unauthenticated API rate limits.
 
@@ -276,7 +286,13 @@ export async function handleNetwork(
 
     usdt = await usdtBalance(address, env);
 
-  } catch {}
+  } catch (error) {
+    const code = String(error?.message || "");
+    diagnostics.usdt = /^HTTP_\d{3}$/.test(code)
+      ? code
+      : "API_ERROR";
+    console.warn("USDT ERROR:", error?.name, error?.message);
+  }
 
   return json({
 
@@ -288,6 +304,7 @@ export async function handleNetwork(
 
     usdt,
 
+    diagnostics,
     updated_at: Date.now()
 
   }, gram || usdt ? 200 : 503);
@@ -339,9 +356,7 @@ async function transferAPI(request, env) {
       );
 
       const data = await apiRequest(
-        "/api/v2/getWalletInformation",
-        env,
-        { address }
+        "/api/v2/getWalletInformation?address=" + encodeURIComponent(address), env
       );
 
       const r = data.result;
@@ -490,3 +505,5 @@ async function transferAPI(request, env) {
     }, 422);
   }
 }
+
+/* KRYNT_NETWORK_FIX_R041 */

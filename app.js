@@ -3430,11 +3430,22 @@ async function refreshBalances() {
       }
     );
 
-    if (!response.ok) {
-      throw new Error("Balance unavailable");
-    }
-
     const data = await response.json();
+
+    if (!response.ok) {
+
+      const codes = Object.values(
+        data.diagnostics || {}
+      ).filter(code =>
+        /^HTTP_[0-9]{3}$/.test(code)
+      );
+
+      throw new Error(
+        codes.length
+          ? [...new Set(codes)].join("/")
+          : "HTTP_" + response.status
+      );
+    }
 
     if (
       generation !== balanceGeneration ||
@@ -3483,14 +3494,20 @@ async function refreshBalances() {
 
         : "Balances updated";
 
-  } catch {
+  } catch (error) {
 
     if (generation !== balanceGeneration) {
       return;
     }
 
     refreshButton.textContent =
-      "Connection unavailable / Retry";
+      /^HTTP_[0-9]{3}(\/HTTP_[0-9]{3})*$/
+        .test(error.message)
+
+        ? error.message.replace(/HTTP_/g, "API ") +
+          " / Retry"
+
+        : "Offline / Retry";
 
     balanceRows.forEach(row => {
 
