@@ -84,6 +84,14 @@ function showPanel(id) {
 
 function openSheet(id) {
 
+  if (id === "receive" && current && verified) {
+    $("receiveAddress").textContent = current.address;
+  }
+
+  if (id === "send") {
+    resetTransfer();
+  }
+
   if (!overlay.classList.contains("open")) {
     previousFocus = document.activeElement;
   }
@@ -108,6 +116,8 @@ function openSheet(id) {
 }
 
 function hideSheet() {
+
+  resetTransfer();
 
   resetPinPads();
 
@@ -138,6 +148,26 @@ function hideSheet() {
 function closeSheet() {
 
   if (job && job !== "create") {
+    return;
+  }
+
+  if (
+    multiAdding &&
+    !(activePanel === "recovery" &&
+      recoveryPurpose === "verify" &&
+      current)
+  ) {
+
+    if (
+      current &&
+      !confirm(
+        "Return to your previous wallet? " +
+        "The new wallet may not be saved locally."
+      )
+    ) return;
+
+    returnToSavedWallet();
+
     return;
   }
 
@@ -272,7 +302,21 @@ function clearDownload() {
   $("download").removeAttribute("href");
 }
 
-function resetSession() {
+function resetSession(keepVault = false) {
+
+  sessionEpoch++;
+
+  pendingUnlock = null;
+
+  if (!keepVault) {
+    sessionPassword = null;
+    multiAdding = false;
+    multiReturn = null;
+  }
+
+  resetTransfer();
+
+  stopBalanceRefresh();
 
   localPending = null;
 
@@ -296,6 +340,14 @@ function resetSession() {
 /* Button states */
 
 function syncControls() {
+
+  $("shortAddress").disabled = Boolean(job);
+
+  $("openSettings").disabled = Boolean(job);
+
+  nav.forEach(button => {
+    button.disabled = Boolean(job);
+  });
 
   document.querySelectorAll(".pin-key")
     .forEach(key => {
@@ -523,7 +575,7 @@ function startWallet(ending) {
     return;
   }
 
-  resetSession();
+  resetSession(multiAdding);
 
   job = "create";
 
@@ -585,13 +637,13 @@ $("generate").onclick = () => {
 
 $("cancelStandard").onclick = () => {
 
-  resetSession();
+  resetSession(multiAdding);
   showPanel("selection");
 };
 
 $("cancelSearch").onclick = () => {
 
-  resetSession();
+  resetSession(multiAdding);
   resetSearch();
 
   suffix.focus();
@@ -1235,6 +1287,7 @@ $("restore").onclick = async () => {
   if (job) return;
 
   const operation = recoveryPurpose;
+  const epoch = sessionEpoch;
 
   job = operation;
 
@@ -1246,6 +1299,11 @@ $("restore").onclick = async () => {
   try {
 
     const data = await recoveryData();
+
+    if (
+      epoch !== sessionEpoch ||
+      job !== operation
+    ) return;
 
     if (operation === "restore") {
       makeWorker();
@@ -1304,6 +1362,12 @@ function makeWorker() {
     const data = event.data;
 
     switch (data?.type) {
+
+      case "transfer-preview":
+
+        finishTransferPreview(data.preview);
+
+        break;
 
       case "progress":
 
@@ -1367,9 +1431,13 @@ function makeWorker() {
         if (verified) {
 
           clearInputs();
-          showDashboard();
-          hideSheet();
-          offerLocalSave();
+          if (multiAdding) {
+            saveAdditionalWallet();
+          } else {
+            showDashboard();
+            hideSheet();
+            offerLocalSave();
+          }
 
         } else {
 
@@ -1435,11 +1503,13 @@ function makeWorker() {
         clearInputs();
         clearDownload();
 
-        showDashboard();
-
-        hideSheet();
-
-        offerLocalSave();
+        if (multiAdding) {
+          saveAdditionalWallet();
+        } else {
+          showDashboard();
+          hideSheet();
+          offerLocalSave();
+        }
 
         syncControls();
         break;
@@ -1468,29 +1538,28 @@ function makeWorker() {
 
 function fail(operation, message) {
 
+  if (operation === "transfer-preview") {
+
+    resetTransfer();
+
+    job = "";
+
+    $("transferStatus").textContent =
+      "Unable to prepare transfer.";
+
+    syncControls();
+
+    return;
+  }
+
+
   if (
     operation === "local-save" ||
     operation === "local-unlock"
   ) {
 
-    localPending = null;
-    job = "";
+    failMulti(operation);
 
-    if (operation === "local-unlock") {
-
-      worker?.terminate();
-      worker = null;
-
-      $("pinUnlockStatus").textContent =
-        "Incorrect PIN or damaged local wallet.";
-
-    } else {
-
-      $("pinSetupStatus").textContent =
-        "Could not save wallet on this device.";
-    }
-
-    syncControls();
     return;
   }
 
@@ -1498,7 +1567,7 @@ function fail(operation, message) {
 
   if (operation === "create") {
 
-    resetSession();
+    resetSession(multiAdding);
 
     if (activePanel === "standardCreation") {
 
@@ -1545,6 +1614,10 @@ function showLaunch() {
 }
 
 function showDashboard() {
+
+  updateMultiHeader();
+
+  refreshBalances();
 
   if (!verified || !current) return;
 
@@ -1605,10 +1678,7 @@ nav.forEach(button => {
   };
 });
 
-$("shortAddress").onclick = () => {
-
-  openSheet("receive");
-};
+$("shortAddress").onclick = cycleWallet;
 
 $("openSettings").onclick = () => {
 
@@ -1646,18 +1716,29 @@ window.addEventListener("pagehide", () => {
 
 
 
-/* KRYNT_LOCAL_VAULT_R1 */
+
+/* KRYNT_MULTI_WALLET_R04 */
 
 const DB_NAME = "krynt-local-vault";
 const STORE_NAME = "wallets";
 const RECORD_KEY = "mainnet-v5r1";
 
+const MAX_WALLETS = 20;
+
+let vaultGroup = null;
 let localRecord = null;
 let localPending = null;
 let localStorageReady = false;
 let localStorageError = false;
 
-/* IndexedDB */
+let sessionPassword = null;
+let pendingUnlock = null;
+let sessionEpoch = 0;
+
+let multiAdding = false;
+let multiReturn = null;
+
+/* Storage */
 
 function openVaultDB() {
 
@@ -1675,14 +1756,92 @@ function openVaultDB() {
     };
 
     request.onsuccess = () => resolve(request.result);
+
     request.onerror = () => reject(request.error);
+
     request.onblocked = () => reject(
       new Error("Database blocked")
     );
   });
 }
 
-async function vaultDB(mode, action) {
+function normalizeGroup(record) {
+
+  if (!record) return null;
+
+  let group;
+
+  if (record.version === 1) {
+
+    group = {
+
+      version: 2,
+
+      revision: "legacy:" + record.contents,
+
+      key: record.key,
+
+      pinLength: record.pinLength === 6 ? 6 : 8,
+
+      home: record.address,
+
+      wallets: [{
+
+        address: record.address,
+
+        walletId: record.walletId,
+
+        contents: record.contents,
+
+        name: "Wallet 01"
+      }]
+    };
+
+  } else {
+
+    group = record;
+  }
+
+  if (
+    group.version !== 2 ||
+    !group.key ||
+    ![6, 8].includes(group.pinLength) ||
+    typeof group.revision !== "string" ||
+    !Array.isArray(group.wallets) ||
+    group.wallets.length < 1 ||
+    group.wallets.length > MAX_WALLETS
+  ) {
+    throw new Error("Invalid local vault");
+  }
+
+  const seen = new Set();
+
+  for (const wallet of group.wallets) {
+
+    if (
+      !validAddress(wallet.address) ||
+      !validId(String(wallet.walletId)) ||
+      typeof wallet.contents !== "string" ||
+      wallet.contents.length < 1 ||
+      wallet.contents.length > 24000 ||
+      typeof wallet.name !== "string" ||
+      wallet.name.length > 32 ||
+      seen.has(wallet.address)
+    ) {
+      throw new Error("Invalid wallet record");
+    }
+
+    seen.add(wallet.address);
+  }
+
+  if (!seen.has(group.home)) {
+    throw new Error("Default wallet unavailable");
+  }
+
+  return group;
+}
+
+async function readGroup() {
 
   const db = await openVaultDB();
 
@@ -1690,26 +1849,128 @@ async function vaultDB(mode, action) {
 
     return await new Promise((resolve, reject) => {
 
-      const tx = db.transaction(STORE_NAME, mode);
-      const request = action(tx.objectStore(STORE_NAME));
-
-      tx.oncomplete = () => resolve(request.result);
-
-      tx.onabort = () => reject(
-        tx.error || new Error("Transaction aborted")
+      const tx = db.transaction(
+        STORE_NAME,
+        "readonly"
       );
 
-      tx.onerror = () => reject(
-        tx.error || new Error("Database error")
-      );
+      const request = tx.objectStore(STORE_NAME)
+        .get(RECORD_KEY);
+
+      tx.oncomplete = () => {
+
+        try {
+
+          resolve(normalizeGroup(request.result));
+
+        } catch (error) {
+
+          reject(error);
+        }
+      };
+
+      tx.onabort = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error);
     });
 
   } finally {
+
     db.close();
   }
 }
 
+/*
+ * Atomic compare-and-write.
+ * Prevents silently overwriting another session.
+ */
+
+async function writeGroup(previous, next) {
+
+  const db = await openVaultDB();
+
+  try {
+
+    await new Promise((resolve, reject) => {
+
+      const tx = db.transaction(
+        STORE_NAME,
+        "readwrite"
+      );
+
+      const store = tx.objectStore(STORE_NAME);
+
+      const request = store.get(RECORD_KEY);
+
+      request.onsuccess = () => {
+
+        try {
+
+          const existing =
+            normalizeGroup(request.result);
+
+          if (
+            (existing?.revision || null) !==
+            (previous?.revision || null)
+          ) {
+
+            tx.abort();
+
+            return;
+          }
+
+          if (next) {
+
+            store.put(next, RECORD_KEY);
+
+          } else {
+
+            store.delete(RECORD_KEY);
+          }
+
+        } catch {
+
+          tx.abort();
+        }
+      };
+
+      tx.oncomplete = () => resolve();
+
+      tx.onabort = () => reject(
+        new Error("Local vault changed or write failed")
+      );
+
+      tx.onerror = () => reject(
+        tx.error || new Error("Storage error")
+      );
+    });
+
+  } finally {
+
+    db.close();
+  }
+}
+
+function selectRecord(address) {
+
+  const item = vaultGroup?.wallets.find(
+    wallet => wallet.address === address
+  );
+
+  if (!item) return null;
+
+  return {
+
+    ...item,
+
+    key: vaultGroup.key,
+
+    pinLength: vaultGroup.pinLength
+  };
+}
+
 async function refreshLocalWallet() {
+
+  const epoch = sessionEpoch;
 
   localStorageReady = false;
 
@@ -1717,26 +1978,36 @@ async function refreshLocalWallet() {
 
   try {
 
-    localRecord = await vaultDB(
-      "readonly",
-      store => store.get(RECORD_KEY)
-    ) || null;
+    const loaded = await readGroup();
+
+    if (epoch !== sessionEpoch) return;
+
+    vaultGroup = loaded;
+
+    localRecord = vaultGroup
+      ? selectRecord(vaultGroup.home)
+      : null;
 
     localStorageError = false;
 
   } catch {
 
+    if (epoch !== sessionEpoch) return;
+
     localStorageError = true;
 
   } finally {
 
-    localStorageReady = true;
+    if (epoch === sessionEpoch) {
 
-    renderLocalLaunch();
+      localStorageReady = true;
+
+      renderLocalLaunch();
+    }
   }
 }
 
-/* PIN and device key */
+/* Existing PIN derivation, unchanged */
 
 function validPin(pin) {
 
@@ -1745,9 +2016,12 @@ function validPin(pin) {
 
 async function newDeviceKey() {
 
-  return await crypto.subtle.generateKey(
-    { name: "HMAC", hash: "SHA-256", length: 256 },
+  return crypto.subtle.generateKey(
+
+    {name: "HMAC", hash: "SHA-256", length: 256},
+
     false,
+
     ["sign"]
   );
 }
@@ -1759,9 +2033,13 @@ async function vaultPassword(pin, key) {
   }
 
   const result = new Uint8Array(
+
     await crypto.subtle.sign(
+
       "HMAC",
+
       key,
+
       new TextEncoder().encode(
         "KRYNT-LOCAL-PIN-R1:" + pin
       )
@@ -1770,7 +2048,7 @@ async function vaultPassword(pin, key) {
 
   const password = Array.from(
     result,
-    b => b.toString(16).padStart(2, "0")
+    byte => byte.toString(16).padStart(2, "0")
   ).join("");
 
   result.fill(0);
@@ -1778,61 +2056,109 @@ async function vaultPassword(pin, key) {
   return password;
 }
 
-/* Launch screen */
+/* Launch */
 
 function renderLocalLaunch() {
 
-  const saved = Boolean(localRecord);
+  const saved = Boolean(vaultGroup);
+
+  const unavailable =
+    !localStorageReady || localStorageError;
 
   $("createWallet").hidden =
-    saved || !localStorageReady;
+    saved || unavailable;
 
   $("importWallet").hidden =
-    saved || !localStorageReady;
+    saved || unavailable;
 
   $("unlockWallet").hidden = !saved;
-  $("forgetWallet").hidden = !saved;
 
   $("unlockWallet").disabled =
-    !localStorageReady || localStorageError;
+    unavailable || Boolean(job);
 
-  $("forgetWallet").disabled =
-    !localStorageReady || localStorageError;
+  // Deletion is available after unlocking,
+  // not directly from the lock screen.
+
+  $("forgetWallet").hidden = true;
 
   $("localAddress").textContent =
 
     localStorageError
-      ? "Local storage unavailable. Reopen the app."
+
+      ? "Local storage unavailable."
 
       : !localStorageReady
+
         ? "Checking local wallet..."
 
-        : saved && validAddress(localRecord.address)
-          ? localRecord.address.slice(0, 4) +
-            "..." +
-            localRecord.address.slice(-4)
+        : saved
 
-          : saved
-            ? "Saved wallet"
-            : "";
+          ? vaultGroup.wallets.length +
+            (vaultGroup.wallets.length === 1
+              ? " Wallet"
+              : " Wallets")
+
+          : "";
 
   $("saveLocalWallet").hidden = saved;
+
+  const ready =
+    saved && Boolean(sessionPassword);
+
+  $("settingsCreate").disabled = !ready;
+  $("settingsImport").disabled = !ready;
+  $("settingsWallets").disabled = !ready;
 }
 
-/* Setup */
+function updateMultiHeader() {
+
+  if (!current) return;
+
+  const wallets = vaultGroup?.wallets || [];
+
+  const index = wallets.findIndex(
+    wallet => wallet.address === current.address
+  );
+
+  const caption =
+    document.querySelector(".identity small");
+
+  if (caption) {
+
+    caption.textContent = index >= 0
+
+      ? "Mainnet / " +
+        (index + 1) + "/" + wallets.length
+
+      : "Mainnet";
+  }
+
+  $("shortAddress").setAttribute(
+
+    "aria-label",
+
+    wallets.length > 1
+      ? "Switch to next wallet"
+      : "Manage wallet"
+  );
+
+  renderLocalLaunch();
+}
+
+/* Save the first wallet */
 
 function offerLocalSave() {
-
-  setupPad.reset();
 
   if (
     !current ||
     !verified ||
-    localRecord ||
+    vaultGroup ||
     !localStorageReady ||
     localStorageError ||
     job
   ) return;
+
+  setupPad.reset();
 
   $("newPin").value = "";
   $("confirmPin").value = "";
@@ -1846,33 +2172,26 @@ function offerLocalSave() {
 $("saveLocalWallet").onclick = offerLocalSave;
 
 $("skipPin").onclick = () => {
+
   if (!job) closeSheet();
 };
 
 $("savePin").onclick = async () => {
 
   if (
-    job ||
-    !worker ||
-    !current ||
-    !verified ||
-    localRecord
+    job || vaultGroup || !current ||
+    !verified || !worker
   ) return;
 
   const pin = $("newPin").value;
 
-  if (!/^[0-9]{6}$/.test(pin)) {
+  if (
+    !/^[0-9]{6}$/.test(pin) ||
+    pin !== $("confirmPin").value
+  ) {
 
     $("pinSetupStatus").textContent =
-      "Enter exactly 6 digits.";
-
-    return;
-  }
-
-  if (pin !== $("confirmPin").value) {
-
-    $("pinSetupStatus").textContent =
-      "PINs do not match.";
+      "Check your PIN.";
 
     return;
   }
@@ -1893,41 +2212,180 @@ $("savePin").onclick = async () => {
 
   syncControls();
 
+  const session = worker;
+  const epoch = sessionEpoch;
+
   $("pinSetupStatus").textContent =
     "Encrypting wallet...";
-
-  const session = worker;
 
   try {
 
     const key = await newDeviceKey();
-    const password = await vaultPassword(pin, key);
 
-    if (worker !== session || job !== "local-save") {
-      return;
-    }
+    const password = await vaultPassword(
+      pin,
+      key
+    );
+
+    if (
+      epoch !== sessionEpoch ||
+      worker !== session ||
+      job !== "local-save"
+    ) return;
 
     localPending = {
+
       key,
+      password,
+      session,
+      epoch,
+
+      previous: null,
+
+      pinLength: 6,
+
       address: current.address,
+
       walletId: current.walletId
     };
 
     worker.postMessage({
+
       type: "backup",
+
       password
     });
 
-    $("newPin").value = "";
-    $("confirmPin").value = "";
-
   } catch {
 
-    fail("local-save");
+    if (epoch === sessionEpoch) {
+      failMulti("local-save");
+    }
   }
 };
 
-/* Save only encrypted container and device key */
+/* Add another wallet with the existing PIN */
+
+function beginAdditional(mode) {
+
+  if (
+    job ||
+    !vaultGroup ||
+    !sessionPassword ||
+    !current ||
+    !verified
+  ) return;
+
+  if (vaultGroup.wallets.length >= MAX_WALLETS) {
+
+    alert("Maximum 20 wallets.");
+
+    return;
+  }
+
+  multiReturn = current.address;
+
+  multiAdding = true;
+
+  resetSession(true);
+
+  showLaunch();
+
+  if (mode === "create") {
+
+    openSheet("selection");
+
+  } else {
+
+    openRecovery("restore", "words");
+  }
+}
+
+$("settingsCreate").onclick =
+  () => beginAdditional("create");
+
+$("settingsImport").onclick =
+  () => beginAdditional("import");
+
+function saveAdditionalWallet() {
+
+  if (
+    !multiAdding ||
+    !vaultGroup ||
+    !sessionPassword ||
+    !current ||
+    !verified ||
+    !worker ||
+    job
+  ) return;
+
+  const duplicate =
+    selectRecord(current.address);
+
+  if (duplicate) {
+
+    multiAdding = false;
+    multiReturn = null;
+
+    switchWallet(duplicate.address);
+
+    return;
+  }
+
+  if (vaultGroup.wallets.length >= MAX_WALLETS) {
+
+    returnToSavedWallet();
+
+    return;
+  }
+
+  job = "local-save";
+
+  localPending = {
+
+    key: vaultGroup.key,
+
+    password: sessionPassword,
+
+    session: worker,
+
+    epoch: sessionEpoch,
+
+    previous: vaultGroup,
+
+    pinLength: vaultGroup.pinLength,
+
+    address: current.address,
+
+    walletId: current.walletId
+  };
+
+  openSheet("wallets");
+
+  renderWalletManager();
+
+  $("multiStatus").textContent =
+    "Encrypting new wallet...";
+
+  syncControls();
+
+  try {
+
+    worker.postMessage({
+
+      type: "backup",
+
+      password: sessionPassword
+    });
+
+  } catch {
+
+    failMulti("local-save");
+  }
+}
+
+$("retryWalletSave").onclick =
+  saveAdditionalWallet;
 
 async function finishLocalSave(data) {
 
@@ -1936,58 +2394,83 @@ async function finishLocalSave(data) {
   if (
     !pending ||
     !current ||
+    pending.session !== worker ||
+    pending.epoch !== sessionEpoch ||
     pending.address !== current.address ||
     data.address !== pending.address ||
     typeof data.contents !== "string" ||
     data.contents.length > 24000
   ) {
 
-    fail("local-save");
+    failMulti("local-save");
+
     return;
   }
 
-  const record = {
-    version: 1,
-    pinLength: 6,
+  const wallets = [
+    ...(pending.previous?.wallets || [])
+  ];
+
+  let number = 1;
+
+  while (wallets.some(
+    wallet => wallet.name ===
+      "Wallet " + String(number).padStart(2, "0")
+  )) {
+    number++;
+  }
+
+  wallets.push({
+
     address: pending.address,
+
     walletId: pending.walletId,
+
+    contents: data.contents,
+
+    name:
+      "Wallet " + String(number).padStart(2, "0")
+  });
+
+  const next = {
+
+    version: 2,
+
+    revision: crypto.randomUUID(),
+
     key: pending.key,
-    contents: data.contents
+
+    pinLength: pending.pinLength,
+
+    home: pending.address,
+
+    wallets
   };
 
   try {
 
-    // add, not put: never overwrite an existing wallet.
-
-    await vaultDB(
-      "readwrite",
-      store => store.add(record, RECORD_KEY)
-    );
-
-    const saved = await vaultDB(
-      "readonly",
-      store => store.get(RECORD_KEY)
-    );
+    await writeGroup(pending.previous, next);
 
     if (
-      !saved ||
-      saved.address !== record.address ||
-      saved.walletId !== record.walletId ||
-      saved.contents !== record.contents ||
-      !saved.key
-    ) {
+      pending.epoch !== sessionEpoch ||
+      pending.session !== worker ||
+      job !== "local-save"
+    ) return;
 
-      throw new Error("Storage verification failed");
-    }
+    vaultGroup = next;
 
-    localRecord = saved;
+    sessionPassword = pending.password;
+
+    localRecord = selectRecord(pending.address);
+
     localPending = null;
 
-    renderLocalLaunch();
-
-    if (job !== "local-save" || !current) return;
+    multiAdding = false;
+    multiReturn = null;
 
     job = "";
+
+    renderLocalLaunch();
 
     syncControls();
 
@@ -1997,21 +2480,21 @@ async function finishLocalSave(data) {
 
   } catch {
 
-    await refreshLocalWallet();
-
-    if (job === "local-save") {
-      fail("local-save");
+    if (pending.epoch === sessionEpoch) {
+      failMulti("local-save");
     }
   }
 }
 
-/* Unlock */
+/* Unlock and switching */
 
 $("unlockWallet").onclick = () => {
 
-  if (!localRecord || job || localStorageError) return;
+  if (!vaultGroup || job || localStorageError) {
+    return;
+  }
 
-  $("unlockPin").value = "";
+  localRecord = selectRecord(vaultGroup.home);
 
   $("lockedAddress").textContent =
     $("localAddress").textContent;
@@ -2031,131 +2514,520 @@ $("submitPin").onclick = async () => {
 
   if (
     !validPin(pin) ||
-    pin.length !== savedPinLength()
-  ) {
-
-    $("pinUnlockStatus").textContent =
-      "Enter your PIN.";
-
-    return;
-  }
+    pin.length !== localRecord.pinLength
+  ) return;
 
   job = "local-unlock";
 
-  syncControls();
+  const epoch = sessionEpoch;
 
   $("pinUnlockStatus").textContent =
     "Unlocking...";
 
-  $("unlockPin").value = "";
-
-  const record = localRecord;
+  syncControls();
 
   try {
 
     const password = await vaultPassword(
       pin,
-      record.key
+      localRecord.key
     );
 
-    if (job !== "local-unlock") return;
+    if (
+      epoch !== sessionEpoch ||
+      job !== "local-unlock"
+    ) return;
+
+    restoreSavedWallet(localRecord, password);
+
+  } catch {
+
+    if (epoch === sessionEpoch) {
+      failMulti("local-unlock");
+    }
+  }
+};
+
+function restoreSavedWallet(record, password) {
+
+  if (!record || !password) return;
+
+  job = "local-unlock";
+
+  localRecord = record;
+
+  syncControls();
+
+  try {
 
     makeWorker();
 
+    pendingUnlock = {
+
+      record,
+
+      password,
+
+      session: worker,
+
+      epoch: sessionEpoch
+    };
+
     worker.postMessage({
+
       type: "restore",
+
       mode: "file",
+
       contents: record.contents,
+
       password
     });
 
   } catch {
 
-    fail("local-unlock");
+    failMulti("local-unlock");
   }
-};
-
-$("unlockPin").addEventListener("keydown", event => {
-
-  if (event.key === "Enter") {
-    $("submitPin").click();
-  }
-});
+}
 
 function finishLocalUnlock(data) {
 
+  const pending = pendingUnlock;
+
   if (
-    !localRecord ||
+    !pending ||
+    pending.session !== worker ||
+    pending.epoch !== sessionEpoch ||
     data.restored !== true ||
-    !validAddress(data.address) ||
-    data.address !== localRecord.address ||
-    data.wallet_id !== localRecord.walletId
+    data.address !== pending.record.address ||
+    data.wallet_id !== pending.record.walletId
   ) {
 
-    fail("local-unlock");
+    failMulti("local-unlock");
+
     return;
   }
 
   current = {
+
     address: data.address,
+
     walletId: data.wallet_id
   };
 
+  sessionPassword = pending.password;
+
+  pendingUnlock = null;
+
   verified = true;
+
   job = "";
 
   clearInputs();
+
   syncControls();
 
-  showDashboard();
-
   hideSheet();
+
+  showDashboard();
 }
 
-/* Delete local copy only */
+function switchWallet(address) {
 
-$("forgetWallet").onclick = async () => {
+  if (
+    job ||
+    !sessionPassword ||
+    !vaultGroup
+  ) return;
 
-  if (!localRecord || job) return;
+  const record = selectRecord(address);
 
-  if (!confirm(
-    "Delete the saved wallet from this device? " +
-    "You must have your recovery words and Wallet ID " +
-    "or encrypted recovery file."
-  )) return;
+  if (!record) return;
 
-  try {
+  const password = sessionPassword;
 
-    await vaultDB(
-      "readwrite",
-      store => store.delete(RECORD_KEY)
-    );
+  resetSession(true);
+
+  multiAdding = false;
+  multiReturn = null;
+
+  restoreSavedWallet(record, password);
+}
+
+function cycleWallet() {
+
+  if (job || !current || !verified) return;
+
+  if (!vaultGroup || !sessionPassword) {
+
+    offerLocalSave();
+
+    return;
+  }
+
+  const wallets = vaultGroup.wallets;
+
+  if (wallets.length === 1) {
+
+    openWalletManager();
+
+    return;
+  }
+
+  const index = wallets.findIndex(
+    wallet => wallet.address === current.address
+  );
+
+  const next =
+    wallets[(index + 1) % wallets.length];
+
+  switchWallet(next.address);
+}
+
+function returnToSavedWallet() {
+
+  const address =
+    multiReturn || vaultGroup?.home;
+
+  const password = sessionPassword;
+
+  resetSession(true);
+
+  multiAdding = false;
+  multiReturn = null;
+
+  hideSheet();
+
+  const record = selectRecord(address);
+
+  if (!record || !password) {
 
     resetSession();
 
-    await refreshLocalWallet();
-
     showLaunch();
 
-    hideSheet();
+    return;
+  }
+
+  restoreSavedWallet(record, password);
+}
+
+/* Wallet management */
+
+function openWalletManager() {
+
+  if (
+    job ||
+    !vaultGroup ||
+    !sessionPassword ||
+    !current
+  ) return;
+
+  $("multiStatus").textContent = "";
+
+  renderWalletManager();
+
+  openSheet("wallets");
+}
+
+$("settingsWallets").onclick =
+  openWalletManager;
+
+function renderWalletManager() {
+
+  const wallets = vaultGroup?.wallets || [];
+
+  const list = $("walletList");
+
+  list.replaceChildren();
+
+  $("walletCount").textContent =
+    wallets.length + " / " + MAX_WALLETS;
+
+  wallets.forEach(wallet => {
+
+    const button =
+      document.createElement("button");
+
+    button.type = "button";
+
+    button.className = "wallet-item";
+
+    const selected =
+      wallet.address === current?.address;
+
+    button.classList.toggle(
+      "selected",
+      selected
+    );
+
+    button.disabled =
+      Boolean(job) || multiAdding;
+
+    const name =
+      document.createElement("strong");
+
+    name.textContent = wallet.name;
+
+    const address =
+      document.createElement("small");
+
+    address.textContent =
+
+      wallet.address.slice(0, 8) +
+
+      "..." +
+
+      wallet.address.slice(-6);
+
+    button.append(name, address);
+
+    button.onclick = () => {
+
+      if (!job && !multiAdding) {
+
+        switchWallet(wallet.address);
+      }
+    };
+
+    list.append(button);
+  });
+
+  const index = wallets.findIndex(
+    wallet => wallet.address === current?.address
+  );
+
+  const disabled =
+    Boolean(job) || multiAdding || index < 0;
+
+  $("walletLabel").value =
+    wallets[index]?.name || "";
+
+  $("walletLabel").disabled = disabled;
+
+  $("renameWallet").disabled = disabled;
+
+  $("walletUp").disabled =
+    disabled || index <= 0;
+
+  $("walletDown").disabled =
+    disabled || index >= wallets.length - 1;
+
+  $("removeWallet").disabled = disabled;
+
+  $("retryWalletSave").hidden =
+    !multiAdding || !current || Boolean(job);
+}
+
+async function editWallets(action) {
+
+  if (
+    job || multiAdding || !current ||
+    !vaultGroup || !sessionPassword
+  ) return;
+
+  const previous = vaultGroup;
+
+  const wallets = previous.wallets.map(
+    wallet => ({...wallet})
+  );
+
+  const index = wallets.findIndex(
+    wallet => wallet.address === current.address
+  );
+
+  if (index < 0) return;
+
+  if (action === "rename") {
+
+    const name = $("walletLabel").value.trim();
+
+    if (!name || name.length > 32) return;
+
+    wallets[index].name = name;
+
+  } else if (action === "up") {
+
+    if (index === 0) return;
+
+    [wallets[index - 1], wallets[index]] =
+      [wallets[index], wallets[index - 1]];
+
+  } else if (action === "down") {
+
+    if (index === wallets.length - 1) return;
+
+    [wallets[index + 1], wallets[index]] =
+      [wallets[index], wallets[index + 1]];
+
+  } else if (action === "remove") {
+
+    if (!confirm(
+
+      "Remove " + wallets[index].name +
+      " from this device?\n\n" +
+
+      "You must have its verified recovery " +
+      "words and Wallet ID or recovery file."
+
+    )) return;
+
+    if (!confirm(
+      "Confirm permanent removal of the local copy."
+    )) return;
+
+    wallets.splice(index, 1);
+
+  } else {
+
+    return;
+  }
+
+  const next = wallets.length
+
+    ? {
+
+        ...previous,
+
+        revision: crypto.randomUUID(),
+
+        home: wallets.some(
+          wallet => wallet.address === previous.home
+        )
+
+          ? previous.home
+
+          : wallets[0].address,
+
+        wallets
+      }
+
+    : null;
+
+  const epoch = sessionEpoch;
+
+  job = "multi-edit";
+
+  renderWalletManager();
+
+  syncControls();
+
+  try {
+
+    await writeGroup(previous, next);
+
+    if (epoch !== sessionEpoch) return;
+
+    vaultGroup = next;
+
+    job = "";
+
+    if (!next) {
+
+      localRecord = null;
+
+      resetSession();
+
+      showLaunch();
+
+      hideSheet();
+
+      return;
+    }
+
+    if (action === "remove") {
+
+      switchWallet(
+        wallets[Math.min(index, wallets.length - 1)]
+          .address
+      );
+
+      return;
+    }
+
+    localRecord = selectRecord(current.address);
+
+    updateMultiHeader();
+
+    renderWalletManager();
+
+    syncControls();
+
+    $("multiStatus").textContent = "Saved.";
 
   } catch {
 
-    $("localAddress").textContent =
-      "Could not delete local wallet.";
+    if (epoch !== sessionEpoch) return;
+
+    job = "";
+
+    renderWalletManager();
+
+    syncControls();
+
+    $("multiStatus").textContent =
+      "Save failed. Reopen KRYNT before retrying.";
   }
-};
+}
+
+$("renameWallet").onclick =
+  () => editWallets("rename");
+
+$("walletUp").onclick =
+  () => editWallets("up");
+
+$("walletDown").onclick =
+  () => editWallets("down");
+
+$("removeWallet").onclick =
+  () => editWallets("remove");
+
+/* Failure handling */
+
+function failMulti(operation) {
+
+  localPending = null;
+
+  pendingUnlock = null;
+
+  job = "";
+
+  if (operation === "local-unlock") {
+
+    resetSession();
+
+    showLaunch();
+
+    openSheet("localUnlock");
+
+    $("pinUnlockStatus").textContent =
+      "Incorrect PIN or unavailable wallet.";
+
+  } else if (multiAdding) {
+
+    renderWalletManager();
+
+    $("multiStatus").textContent =
+      "Wallet not saved. Retry or use recovery.";
+
+  } else {
+
+    $("pinSetupStatus").textContent =
+      "Could not save wallet on this device.";
+  }
+
+  syncControls();
+}
 
 window.addEventListener("pageshow", () => {
 
-  if (!current && !job) {
+  if (!current && !job && !multiAdding) {
+
     refreshLocalWallet();
   }
 });
 
 refreshLocalWallet();
-
-
 
 /* KRYNT_PINPAD_R2 */
 
@@ -2440,6 +3312,472 @@ function resetPinPads() {
   setupPad.reset();
 
   unlockPad.reset();
+}
+
+
+
+/* KRYNT_NETWORK_R03 */
+
+let balanceTimer = null;
+let balanceController = null;
+let balanceGeneration = 0;
+
+function decimalAmount(value, decimals) {
+
+  if (
+    typeof value !== "string" ||
+    !/^\d+$/.test(value)
+  ) {
+    return "—";
+  }
+
+  const units = BigInt(value);
+  const scale = 10n ** BigInt(decimals);
+
+  const whole = units / scale;
+
+  const fraction = (units % scale)
+    .toString()
+    .padStart(decimals, "0")
+    .replace(/0+$/, "");
+
+  return whole.toString() +
+    (fraction ? "." + fraction : "");
+}
+
+const balanceRows = Array.from(
+  document.querySelectorAll(".assets .asset")
+);
+
+const refreshButton =
+  document.createElement("button");
+
+refreshButton.type = "button";
+refreshButton.className = "balance-refresh";
+refreshButton.textContent = "Refresh balances";
+
+document.querySelector(".assets")
+  .after(refreshButton);
+
+function displayBalance(element, value) {
+
+  if (!element) return;
+
+  element.dataset.original = value;
+
+  element.textContent = hiddenBalance
+    ? "••••••"
+    : value;
+}
+
+function stopBalanceRefresh() {
+
+  balanceGeneration++;
+
+  clearTimeout(balanceTimer);
+
+  balanceController?.abort();
+
+  balanceController = null;
+
+  balanceRows.forEach(row => {
+
+    row.querySelectorAll("[data-private]")
+      .forEach(element => {
+
+        displayBalance(element, "—");
+      });
+  });
+
+  refreshButton.textContent =
+    "Refresh balances";
+}
+
+async function refreshBalances() {
+
+  if (!current || !verified) return;
+
+  clearTimeout(balanceTimer);
+
+  balanceController?.abort();
+
+  const generation = ++balanceGeneration;
+
+  const address = current.address;
+
+  const controller = new AbortController();
+
+  balanceController = controller;
+
+  refreshButton.disabled = true;
+
+  refreshButton.textContent =
+    "Synchronizing...";
+
+  try {
+
+    const query = new URLSearchParams({
+      address
+    });
+
+    const response = await fetch(
+
+      "/api/balances?" + query,
+
+      {
+        cache: "no-store",
+        signal: controller.signal
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("Balance unavailable");
+    }
+
+    const data = await response.json();
+
+    if (
+      generation !== balanceGeneration ||
+      !current ||
+      current.address !== address
+    ) {
+      return;
+    }
+
+    if (data.network !== -239) {
+      throw new Error("Network mismatch");
+    }
+
+    const gram = data.gram
+
+      ? decimalAmount(data.gram.balance, 9)
+
+      : "—";
+
+    const usdt = data.usdt
+
+      ? decimalAmount(data.usdt.balance, 6)
+
+      : "—";
+
+    displayBalance(
+
+      balanceRows[0]
+        ?.querySelector(".asset-value span"),
+
+      gram
+    );
+
+    displayBalance(
+
+      balanceRows[1]
+        ?.querySelector(".asset-value span"),
+
+      usdt
+    );
+
+    refreshButton.textContent =
+      gram === "—" || usdt === "—"
+
+        ? "Partial balance / Refresh"
+
+        : "Balances updated";
+
+  } catch {
+
+    if (generation !== balanceGeneration) {
+      return;
+    }
+
+    refreshButton.textContent =
+      "Connection unavailable / Retry";
+
+    balanceRows.forEach(row => {
+
+      row.querySelectorAll("[data-private]")
+        .forEach(element => {
+          displayBalance(element, "—");
+        });
+    });
+
+  } finally {
+
+    if (generation === balanceGeneration) {
+
+      refreshButton.disabled = false;
+
+      if (current && verified) {
+
+        balanceTimer = setTimeout(
+          refreshBalances,
+          30000
+        );
+      }
+    }
+  }
+}
+
+refreshButton.onclick = refreshBalances;
+
+
+
+/* KRYNT_TRANSFER_UI */
+
+let transferDraft = null;
+
+function resetTransfer() {
+
+  transferDraft = null;
+
+  $("sendRecipient").value = "";
+  $("sendAmount").value = "";
+
+  $("calculateFee").disabled = false;
+
+  $("transferStatus").textContent = "";
+
+  $("transferReview").hidden = true;
+}
+
+function transferAlive(draft) {
+
+  return transferDraft === draft &&
+    job === "transfer-preview" &&
+    worker === draft.session &&
+    current?.address === draft.sender &&
+    verified;
+}
+
+$("copyReceive").onclick = async () => {
+
+  if (!current || !verified) return;
+
+  try {
+
+    await navigator.clipboard.writeText(
+      current.address
+    );
+
+    $("receiveStatus").textContent =
+      "Address copied. Do not fund yet.";
+
+  } catch {
+
+    $("receiveStatus").textContent =
+      "Clipboard unavailable.";
+  }
+};
+
+$("calculateFee").onclick = async () => {
+
+  if (job || !current || !verified || !worker) {
+    return;
+  }
+
+  const recipient = $("sendRecipient").value.trim();
+
+  const amount = $("sendAmount").value.trim();
+
+  if (
+    !/^[A-Za-z0-9_+/-]{48}$/.test(recipient) ||
+    !/^\d{1,20}(\.\d{1,9})?$/.test(amount)
+  ) {
+
+    $("transferStatus").textContent =
+      "Check recipient and amount.";
+
+    return;
+  }
+
+  const draft = {
+
+    sender: current.address,
+
+    walletId: current.walletId,
+
+    recipient,
+
+    amount,
+
+    session: worker
+  };
+
+  transferDraft = draft;
+
+  job = "transfer-preview";
+
+  syncControls();
+
+  $("calculateFee").disabled = true;
+
+  $("transferReview").hidden = true;
+
+  $("transferStatus").textContent =
+    "Checking blockchain...";
+
+  try {
+
+    const query = new URLSearchParams({
+      address: draft.sender
+    });
+
+    const response = await fetch(
+      "/api/wallet-state?" + query,
+      {
+        cache: "no-store",
+        signal: AbortSignal.timeout(20000)
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("Account unavailable");
+    }
+
+    const state = await response.json();
+
+    if (!transferAlive(draft)) return;
+
+    if (
+      state.network !== -239 ||
+      (!state.deploy &&
+        state.wallet_id !== draft.walletId)
+    ) {
+      throw new Error("Wallet mismatch");
+    }
+
+    draft.balance = state.balance;
+    draft.seqno = state.seqno;
+    draft.deploy = state.deploy;
+
+    $("transferStatus").textContent =
+      "Preparing transfer...";
+
+    worker.postMessage({
+
+      type: "preview-gram",
+
+      recipient,
+
+      amount,
+
+      seqno: state.seqno,
+
+      valid_until:
+        Math.floor(Date.now() / 1000) + 120,
+
+      deploy: state.deploy
+    });
+
+  } catch {
+
+    if (transferAlive(draft)) {
+      fail("transfer-preview");
+    }
+  }
+};
+
+async function finishTransferPreview(preview) {
+
+  const draft = transferDraft;
+
+  if (!draft || !transferAlive(draft)) return;
+
+  try {
+
+    $("transferStatus").textContent =
+      "Estimating network fee...";
+
+    // Avoid consecutive requests without an API key.
+
+    await new Promise(
+      resolve => setTimeout(resolve, 1100)
+    );
+
+    if (!transferAlive(draft)) return;
+
+    const response = await fetch(
+      "/api/estimate-fee",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+
+          address: draft.sender,
+
+          body: preview.body,
+
+          init_code: preview.init_code,
+
+          init_data: preview.init_data
+        }),
+        signal: AbortSignal.timeout(20000)
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("Fee unavailable");
+    }
+
+    const result = await response.json();
+
+    if (!transferAlive(draft)) return;
+
+    if (
+      result.network !== -239 ||
+      !/^\d+$/.test(result.estimated_fee) ||
+      !/^\d+$/.test(preview.amount_nano)
+    ) {
+      throw new Error("Invalid estimate");
+    }
+
+    const amount = BigInt(preview.amount_nano);
+
+    const fee = BigInt(result.estimated_fee);
+
+    const total = amount + fee;
+
+    $("reviewRecipient").textContent =
+      "To: " + draft.recipient;
+
+    $("reviewAmount").textContent =
+      "Amount: " +
+      decimalAmount(amount.toString(), 9) +
+      " GRAM";
+
+    $("reviewFee").textContent =
+      "Estimated fee: " +
+      decimalAmount(fee.toString(), 9) +
+      " GRAM";
+
+    $("reviewTotal").textContent =
+      "Estimated total: " +
+      decimalAmount(total.toString(), 9) +
+      " GRAM";
+
+    $("transferReview").hidden = false;
+
+    $("transferStatus").textContent =
+
+      total > BigInt(draft.balance)
+
+        ? "Insufficient balance."
+
+        : "Preview only. Broadcasting disabled.";
+
+    job = "";
+
+    $("calculateFee").disabled = false;
+
+    syncControls();
+
+  } catch {
+
+    if (transferAlive(draft)) {
+      fail("transfer-preview");
+    }
+  }
 }
 
 paintSwitch("result", "words");

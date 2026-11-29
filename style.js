@@ -959,5 +959,90 @@ input:focus-visible {
   display: none;
 }
 
+
+
+#transferReview,
+#receiveAddress {
+  overflow-wrap: anywhere;
+  font-family: "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+#transferReview {
+  padding: 14px;
+  border-radius: 16px;
+  background: #ffffff08;
+}
+
+
+
+/* KRYNT MULTI WALLET R04 */
+
+#shortAddress {
+  transition: opacity .15s, transform .15s;
+}
+
+#shortAddress:active {
+  opacity: .55;
+  transform: scale(.97);
+}
+
+#walletList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.wallet-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  border: 1px solid transparent;
+  border-radius: 17px;
+  padding: 14px 16px;
+  background: #ffffff07;
+  font-family: "Courier New", monospace;
+  color: #ddd;
+  text-align: left;
+}
+
+.wallet-item.selected {
+  background: #ffffff13;
+  border-color: #ffffff20;
+}
+
+.wallet-item strong {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.wallet-item small {
+  font-size: 11px;
+  color: #999;
+}
+
+.wallet-item:active {
+  background: #ffffff20;
+}
+
+.wallet-order {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+#removeWallet {
+  color: #999;
+}
+
+#multiStatus:empty {
+  display: none;
+}
+
 `;
 

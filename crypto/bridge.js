@@ -216,6 +216,23 @@ self.onmessage = async event => {
         await create(data.suffix);
         break;
 
+
+      case "preview-gram":
+
+        send("transfer-preview", {
+          preview: JSON.parse(
+            requireWallet().preview_gram(
+              data.recipient,
+              data.amount,
+              data.seqno,
+              data.valid_until,
+              data.deploy
+            )
+          )
+        });
+
+        break;
+
       case "reveal":
 
         send("words", {

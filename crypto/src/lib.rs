@@ -2,6 +2,7 @@
 
 mod address;
 mod keys;
+mod transaction;
 mod vanity;
 mod vault;
 
@@ -165,6 +166,32 @@ impl Engine {
             .as_ref()
             .map(|v| v.1)
             .ok_or_else(|| JsValue::from_str("Wallet unavailable"))
+    }
+
+    pub fn preview_gram(
+        &self,
+        recipient: &str,
+        amount: &str,
+        seqno: u32,
+        valid_until: u32,
+        deploy: bool,
+    ) -> Result<String, JsValue> {
+        let (sender, id) = self
+            .completed
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("Wallet unavailable"))?;
+
+        transaction::preview_gram(
+            &self.keys,
+            *id,
+            sender,
+            recipient,
+            amount,
+            seqno,
+            valid_until,
+            deploy,
+        )
+        .map_err(JsValue::from_str)
     }
 
     /* Explicit mnemonic display */

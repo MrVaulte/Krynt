@@ -1,10 +1,17 @@
+import { handleNetwork } from "./network.js";
 
 import { CSS } from "./style.js";
 import { JS } from "./app.js";
 import { CORE } from "./wallet-core.js";
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
+
+    if (
+      new URL(request.url).pathname.startsWith("/api/")
+    ) {
+      return handleNetwork(request, env);
+    }
 
     const routes = {
       "/": [HTML, "text/html"],
@@ -36,7 +43,7 @@ export default {
           "style-src 'self'; " +
           "worker-src 'self'; " +
           "img-src data:; " +
-          "connect-src 'none'; " +
+          "connect-src 'self'; " +
           "object-src 'none'; " +
           "base-uri 'none'; " +
           "form-action 'none'"
@@ -219,7 +226,7 @@ const HTML = `<!DOCTYPE html>
 
       <div class="asset">
 
-        <div class="token-icon">₮</div>
+        <div class="token-icon usdt-icon"><img alt="USDT" width="28" height="28" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDI3LjYuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPgo8c3ZnIHZlcnNpb249IjEuMSIgaWQ9IkxheWVyXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4IgoJIHZpZXdCb3g9IjAgMCA4NDEuOSA1OTUuMyIgc3R5bGU9ImVuYWJsZS1iYWNrZ3JvdW5kOm5ldyAwIDAgODQxLjkgNTk1LjM7IiB4bWw6c3BhY2U9InByZXNlcnZlIj4KPHN0eWxlIHR5cGU9InRleHQvY3NzIj4KCS5zdDB7ZmlsbDojRkZGRkZGO30KPC9zdHlsZT4KPGc+Cgk8cGF0aCBjbGFzcz0ic3QwIiBkPSJNNzQ0LjIsMjMzLjNMNjM0LjUsNDguNGMtNC41LTcuNi0xMi44LTEyLjItMjEuOC0xMi4ySDIzNi4yYy04LjcsMC0xNi44LDQuNC0yMS40LDExLjZMOTcuNiwyMzMuMQoJCWMtNi4xLDkuNi00LjYsMjIuMSwzLjgsMzAuMWwzMDEuNSwyODljOS44LDkuNCwyNS41LDkuNCwzNS4zLDBsMzAxLjktMjg5LjRDNzQ4LjIsMjU1LDc0OS45LDI0Mi45LDc0NC4yLDIzMy4zeiBNNTg5LjIsMjg0LjcKCQljLTAuNCwxOC45LTU2LjksMzQuNy0xMzIuMywzOC42djg4LjNoLTcxLjJ2LTg4LjNjLTc1LjMtMy44LTEzMS44LTE5LjYtMTMyLjMtMzguNmwwLTM5LjVjMC40LTE4LjksNTYuOS0zNC43LDEzMi4zLTM4LjZ2LTM2CgkJSDI3OC40di01MS45aDI4NS43djUxLjlINDU2Ljl2MzZjNzUuMywzLjgsMTMxLjgsMTkuNiwxMzIuMywzOC42TDU4OS4yLDI4NC43eiIvPgoJPHBhdGggY2xhc3M9InN0MCIgZD0iTTQ1Ni45LDI3Mi4zYy0xMS41LDAuNi0yMy40LDAuOS0zNS42LDAuOWMtMTIuMiwwLTI0LjEtMC4zLTM1LjYtMC45di0zNy43Yy02NCwzLjMtMTE0LjUsMTUuMi0xMjguNCwzMC4zCgkJYzE2LjQsMTcuOCw4My42LDMxLjIsMTY0LDMxLjJjODAuNCwwLDE0Ny42LTEzLjQsMTY0LTMxLjJjLTEzLjktMTUuMS02NC40LTI3LTEyOC40LTMwLjNWMjcyLjN6Ii8+CjwvZz4KPC9zdmc+Cg=="></div>
 
         <div class="asset-name">
           <strong>Tether</strong>
@@ -551,33 +558,49 @@ const HTML = `<!DOCTYPE html>
 
   </div>
 
+
   <div class="panel" id="send" hidden>
 
     <header class="section-title">
       <h2>Send</h2>
-      <p>Transfer GRAM</p>
+      <p>GRAM / Mainnet</p>
     </header>
 
     <input class="field"
-      placeholder="Recipient address"
-      aria-label="Recipient address">
+      id="sendRecipient"
+      autocomplete="off"
+      spellcheck="false"
+      maxlength="48"
+      placeholder="Recipient address">
 
     <input class="field"
-      placeholder="Amount"
+      id="sendAmount"
       inputmode="decimal"
-      aria-label="Amount">
+      maxlength="30"
+      autocomplete="off"
+      placeholder="Amount">
 
-    <button class="glass" disabled>
-      Continue
+    <button class="glass" id="calculateFee">
+      Calculate Fee
     </button>
 
-    <p class="status">
-      Transaction engine required.
-    </p>
+    <p class="status" id="transferStatus"
+      aria-live="polite"></p>
+
+    <div id="transferReview" hidden>
+      <p id="reviewRecipient"></p>
+      <p id="reviewAmount"></p>
+      <p id="reviewFee"></p>
+      <p id="reviewTotal"></p>
+    </div>
+
+    <button class="glass" disabled>
+      Send GRAM
+    </button>
 
   </div>
 
-  <div class="panel" id="add" hidden>
+<div class="panel" id="add" hidden>
 
     <header class="section-title">
       <h2>Add</h2>
@@ -594,6 +617,7 @@ const HTML = `<!DOCTYPE html>
 
   </div>
 
+
   <div class="panel" id="receive" hidden>
 
     <header class="section-title">
@@ -601,17 +625,59 @@ const HTML = `<!DOCTYPE html>
       <p>TON Mainnet</p>
     </header>
 
-    <div class="file-symbol">
-      ${icon("receive")}
-    </div>
+    <p class="status" id="receiveAddress"
+      ></p>
 
-    <button class="glass" disabled>
-      Copy Deposit Address
+    <button class="glass" id="copyReceive">
+      Copy Address
     </button>
 
-    <p class="status">
-      Deposits unavailable until transaction verification.
+    <p class="status" id="receiveStatus">
+      Experimental wallet. Do not fund yet.
     </p>
+
+  </div>
+
+
+  <div class="panel" id="wallets" hidden>
+
+    <header class="section-title">
+      <h2>Wallets</h2>
+      <p id="walletCount"></p>
+    </header>
+
+    <div id="walletList"></div>
+
+    <input class="field"
+      id="walletLabel"
+      maxlength="32"
+      autocomplete="off"
+      placeholder="Wallet name">
+
+    <button class="glass" id="renameWallet">
+      Rename
+    </button>
+
+    <div class="wallet-order">
+      <button class="ghost" id="walletUp">
+        Move Up
+      </button>
+
+      <button class="ghost" id="walletDown">
+        Move Down
+      </button>
+    </div>
+
+    <button class="ghost" id="removeWallet">
+      Remove Wallet
+    </button>
+
+    <button class="glass" id="retryWalletSave" hidden>
+      Retry Save
+    </button>
+
+    <p class="status" id="multiStatus"
+      aria-live="polite"></p>
 
   </div>
 
@@ -626,6 +692,19 @@ const HTML = `<!DOCTYPE html>
 
       <button id="saveLocalWallet">
         Save on Device <span>›</span>
+      </button>
+
+
+      <button id="settingsCreate">
+        Create Wallet <span>+</span>
+      </button>
+
+      <button id="settingsImport">
+        Import Wallet <span>›</span>
+      </button>
+
+      <button id="settingsWallets">
+        Manage Wallets <span>›</span>
       </button>
 
       <button id="settingsBackup">
